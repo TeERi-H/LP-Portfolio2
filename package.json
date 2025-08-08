@@ -1,0 +1,62 @@
+{
+  "name": "lp-portfolio",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "directories": {
+    "test": "tests"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "build:analyze": "ANALYZE=true next build",
+    "start": "next start",
+    "lint": "next lint",
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "lighthouse": "lhci autorun",
+    "bundle-analyzer": "ANALYZE=true npm run build",
+    "type-check": "tsc --noEmit"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@prisma/client": "^6.13.0",
+    "@vercel/blob": "^1.1.1",
+    "bcryptjs": "^3.0.2",
+    "clsx": "^2.1.1",
+    "framer-motion": "^12.23.12",
+    "jsonwebtoken": "^9.0.2",
+    "lucide-react": "^0.536.0",
+    "multer": "^2.0.2",
+    "next": "^15.4.6",
+    "prisma": "^6.13.0",
+    "rate-limiter-flexible": "^7.2.0",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1",
+    "resend": "^5.0.0",
+    "sharp": "^0.34.3",
+    "tailwind-merge": "^3.3.1",
+    "web-vitals": "^4.2.4",
+    "zod": "^4.0.15"
+  },
+  "devDependencies": {
+    "@next/bundle-analyzer": "^15.4.6",
+    "@svgr/webpack": "^8.1.0",
+    "@tailwindcss/aspect-ratio": "^0.4.2",
+    "@tailwindcss/forms": "^0.5.10",
+    "@tailwindcss/typography": "^0.5.16",
+    "@types/bcryptjs": "^2.4.6",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/multer": "^2.0.0",
+    "@types/node": "^24.2.0",
+    "@types/react": "^19.1.9",
+    "@types/react-dom": "^19.1.7",
+    "autoprefixer": "^10.4.21",
+    "postcss": "^8.5.6",
+    "tailwindcss": "^3.4.0",
+    "typescript": "^5.9.2",
+    "webpack-bundle-analyzer": "^4.10.2"
+  }
+}

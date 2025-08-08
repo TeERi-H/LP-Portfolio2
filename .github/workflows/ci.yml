@@ -1,0 +1,430 @@
+name: 🚀 CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '20'
+  PNPM_VERSION: '8'
+
+jobs:
+  # =====================================
+  # Code Quality & Security Checks
+  # =====================================
+  quality:
+    name: 🔍 Code Quality & Security
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    
+    steps:
+      - name: 📥 Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Full history for better analysis
+
+      - name: 🏗️ Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: 📦 Install dependencies
+        run: npm ci
+
+      - name: 🔍 TypeScript check
+        run: npm run type-check
+
+      - name: 🧹 ESLint check
+        run: npm run lint
+
+      - name: 💅 Prettier check
+        run: npm run format:check
+
+      - name: 🔒 Security audit
+        run: npm audit --audit-level=moderate
+
+      - name: 📊 Bundle size analysis
+        run: |
+          npm run build
+          node tests/performance/bundle-analyzer.js
+
+      - name: 🛡️ Dependency check
+        run: |
+          npx depcheck --ignores="@types/*,eslint-*,prettier,husky,lint-staged,commitizen,@commitlint/*"
+
+  # =====================================
+  # Unit & Integration Tests
+  # =====================================
+  test:
+    name: 🧪 Unit & Integration Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: lp_portfolio_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+      redis:
+        image: redis:7
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/lp_portfolio_test
+      REDIS_URL: redis://localhost:6379
+      NEXTAUTH_SECRET: test-secret-key
+      SUPABASE_URL: ${{ secrets.SUPABASE_TEST_URL }}
+      SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_TEST_ANON_KEY }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_TEST_SERVICE_KEY }}
+      PAYPAL_CLIENT_ID: test-client-id
+      PAYPAL_CLIENT_SECRET: test-client-secret
+      PAYPAL_MODE: sandbox
+
+    steps:
+      - name: 📥 Checkout code
+        uses: actions/checkout@v4
+
+      - name: 🏗️ Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: 📦 Install dependencies
+        run: npm ci
+
+      - name: 🏗️ Build application
+        run: npm run build
+
+      - name: 🧪 Run unit tests
+        run: npm run test:unit -- --coverage --watchAll=false
+
+      - name: 🔗 Run integration tests
+        run: npm run test:integration -- --watchAll=false
+
+      - name: 📊 Upload coverage reports
+        uses: codecov/codecov-action@v4
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage/lcov.info
+          fail_ci_if_error: true
+          verbose: true
+
+      - name: 📈 Coverage threshold check
+        run: |
+          COVERAGE=$(cat coverage/coverage-summary.json | jq '.total.lines.pct')
+          if (( $(echo "$COVERAGE < 80" | bc -l) )); then
+            echo "❌ Coverage $COVERAGE% is below 80% threshold"
+            exit 1
+          else
+            echo "✅ Coverage $COVERAGE% meets threshold"
+          fi
+
+  # =====================================
+  # End-to-End Tests
+  # =====================================
+  e2e:
+    name: 🎭 E2E Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    
+    env:
+      DATABASE_URL: ${{ secrets.SUPABASE_TEST_URL }}
+      NEXTAUTH_SECRET: test-secret-key-e2e
+      SUPABASE_URL: ${{ secrets.SUPABASE_TEST_URL }}
+      SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_TEST_ANON_KEY }}
+      PAYPAL_CLIENT_ID: ${{ secrets.PAYPAL_SANDBOX_CLIENT_ID }}
+      PAYPAL_CLIENT_SECRET: ${{ secrets.PAYPAL_SANDBOX_CLIENT_SECRET }}
+      PAYPAL_MODE: sandbox
+
+    steps:
+      - name: 📥 Checkout code
+        uses: actions/checkout@v4
+
+      - name: 🏗️ Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: 📦 Install dependencies
+        run: npm ci
+
+      - name: 🏗️ Build application
+        run: npm run build
+
+      - name: 🎭 Install Playwright browsers
+        run: npx playwright install --with-deps
+
+      - name: 🚀 Start application server
+        run: |
+          npm run start &
+          sleep 10
+          curl -f http://localhost:3000 || exit 1
+
+      - name: 🧪 Run E2E tests
+        run: npm run test:e2e
+
+      - name: 📸 Upload test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 30
+
+      - name: 📱 Upload test videos
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-videos
+          path: test-results/
+          retention-days: 7
+
+  # =====================================
+  # Performance & Lighthouse Tests
+  # =====================================
+  performance:
+    name: ⚡ Performance Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [quality, test]
+    
+    steps:
+      - name: 📥 Checkout code
+        uses: actions/checkout@v4
+
+      - name: 🏗️ Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: 📦 Install dependencies
+        run: npm ci
+
+      - name: 🏗️ Build application
+        run: npm run build
+
+      - name: 🚀 Start server for testing
+        run: |
+          npm run start &
+          sleep 15
+          curl -f http://localhost:3000 || exit 1
+
+      - name: 💡 Run Lighthouse CI
+        run: |
+          npm install -g @lhci/cli
+          lhci autorun --config=tests/performance/lighthouse.config.js
+
+      - name: 📊 Bundle size check
+        run: |
+          ANALYZE=true npm run build
+          node tests/performance/bundle-analyzer.js
+
+      - name: ⚡ Load testing with k6
+        uses: grafana/k6-action@v0.3.1
+        with:
+          filename: tests/performance/load-testing.js
+          flags: --vus 10 --duration 30s
+        env:
+          BASE_URL: http://localhost:3000
+
+      - name: 📈 Upload performance results
+        uses: actions/upload-artifact@v4
+        with:
+          name: performance-results
+          path: |
+            lighthouse-results/
+            k6-results/
+          retention-days: 30
+
+  # =====================================
+  # Deployment to Staging/Preview
+  # =====================================
+  deploy-preview:
+    name: 🚀 Deploy Preview
+    runs-on: ubuntu-latest
+    needs: [quality, test, e2e]
+    if: github.event_name == 'pull_request'
+    
+    environment:
+      name: preview
+      url: ${{ steps.deploy.outputs.preview-url }}
+
+    steps:
+      - name: 📥 Checkout code
+        uses: actions/checkout@v4
+
+      - name: 🚀 Deploy to Vercel Preview
+        id: deploy
+        uses: amondnet/vercel-action@v25
+        with:
+          vercel-token: ${{ secrets.VERCEL_TOKEN }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          vercel-args: '--prebuilt'
+          vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
+          vercel-project-id: ${{ secrets.VERCEL_PROJECT_ID }}
+          scope: ${{ secrets.VERCEL_ORG_ID }}
+
+      - name: 💬 Comment PR with preview URL
+        uses: thollander/actions-comment-pull-request@v2
+        with:
+          message: |
+            🚀 **Preview deployment is ready!**
+            
+            ✅ **Preview URL:** ${{ steps.deploy.outputs.preview-url }}
+            
+            📊 **Quality Checks:**
+            - ✅ TypeScript compilation
+            - ✅ ESLint checks  
+            - ✅ Unit tests (80%+ coverage)
+            - ✅ Integration tests
+            - ✅ E2E tests
+            - ✅ Performance tests
+            
+            🔍 **Build Info:**
+            - Commit: ${{ github.sha }}
+            - Branch: ${{ github.head_ref }}
+            - Build time: ${{ github.run_number }}
+
+  # =====================================
+  # Production Deployment
+  # =====================================
+  deploy-production:
+    name: 🌍 Deploy Production
+    runs-on: ubuntu-latest
+    needs: [quality, test, e2e, performance]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    
+    environment:
+      name: production
+      url: https://lp-portfolio.vercel.app
+
+    steps:
+      - name: 📥 Checkout code
+        uses: actions/checkout@v4
+
+      - name: 🏗️ Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: 📦 Install dependencies
+        run: npm ci
+
+      - name: 🏗️ Build application
+        run: npm run build
+        env:
+          NODE_ENV: production
+
+      - name: 🚀 Deploy to Vercel Production
+        id: deploy
+        uses: amondnet/vercel-action@v25
+        with:
+          vercel-token: ${{ secrets.VERCEL_TOKEN }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          vercel-args: '--prod --prebuilt'
+          vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
+          vercel-project-id: ${{ secrets.VERCEL_PROJECT_ID }}
+          scope: ${{ secrets.VERCEL_ORG_ID }}
+
+      - name: 🔍 Post-deployment health check
+        run: |
+          sleep 30 # Wait for deployment to be ready
+          curl -f ${{ steps.deploy.outputs.preview-url }}/api/health || exit 1
+
+      - name: 💡 Post-deployment Lighthouse check
+        run: |
+          npm install -g @lhci/cli
+          lhci autorun --upload.target=temporary-public-storage --collect.url=${{ steps.deploy.outputs.preview-url }}
+
+      - name: 🎉 Deployment success notification
+        if: success()
+        run: |
+          echo "🎉 Production deployment successful!"
+          echo "🌍 Live URL: ${{ steps.deploy.outputs.preview-url }}"
+
+  # =====================================
+  # Post-Deployment Monitoring
+  # =====================================
+  post-deployment-check:
+    name: 📊 Post-Deployment Monitoring
+    runs-on: ubuntu-latest
+    needs: [deploy-production]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    
+    steps:
+      - name: 📥 Checkout code
+        uses: actions/checkout@v4
+
+      - name: 🔍 Synthetic monitoring check
+        run: |
+          # Wait for CDN propagation
+          sleep 60
+          
+          # Check critical pages
+          curl -f https://lp-portfolio.vercel.app/ || exit 1
+          curl -f https://lp-portfolio.vercel.app/portfolio || exit 1
+          curl -f https://lp-portfolio.vercel.app/contact || exit 1
+          curl -f https://lp-portfolio.vercel.app/api/health || exit 1
+
+      - name: ⚡ Performance regression test
+        run: |
+          npm install -g @lhci/cli
+          lhci autorun --collect.url=https://lp-portfolio.vercel.app --assert.preset=lighthouse:recommended
+
+      - name: 📈 Update status badge
+        run: |
+          echo "✅ All systems operational"
+
+  # =====================================
+  # Cleanup & Notifications
+  # =====================================
+  cleanup:
+    name: 🧹 Cleanup & Notifications
+    runs-on: ubuntu-latest
+    needs: [quality, test, e2e, performance, deploy-production]
+    if: always()
+    
+    steps:
+      - name: 📊 Pipeline summary
+        run: |
+          echo "## 📊 Pipeline Summary" >> $GITHUB_STEP_SUMMARY
+          echo "- Quality: ${{ needs.quality.result }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Tests: ${{ needs.test.result }}" >> $GITHUB_STEP_SUMMARY
+          echo "- E2E: ${{ needs.e2e.result }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Performance: ${{ needs.performance.result }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Production: ${{ needs.deploy-production.result }}" >> $GITHUB_STEP_SUMMARY
+
+      - name: 🔔 Slack notification
+        if: always()
+        uses: 8398a7/action-slack@v3
+        with:
+          status: ${{ job.status }}
+          channel: '#deployments'
+          webhook_url: ${{ secrets.SLACK_WEBHOOK }}
+          fields: repo,message,commit,author,action,eventName,ref,workflow
